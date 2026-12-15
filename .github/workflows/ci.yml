@@ -1,0 +1,50 @@
+name: InfraGuard CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: pip install pytest
+
+      - name: Run Python unit tests
+        run: pytest -v
+
+      - name: Run OPA Rego policy tests
+        run: docker run --rm -v "${{ github.workspace }}:/project" openpolicyagent/conftest:v0.71.1 verify -p policies
+
+  iac-scan:
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run InfraGuard container
+        run: |
+          docker build -t infraguard:ci .
+          set +e
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            infraguard:ci \
+            --target terraform \
+            --policy-dir policies \
+            --checkov-config .checkov.yaml \
+            --summary-file infraguard-summary.md
+          EXIT_CODE=$?
+          set -e
+          if [ -f infraguard-summary.md ]; then
+            cat infraguard-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $EXIT_CODE
